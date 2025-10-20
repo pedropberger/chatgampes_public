@@ -1,136 +1,145 @@
-# RAG Gampes Chatbot
+# Legal Document RAG Chatbot
 
-Este repositório contém o código para um chatbot de Geração Aumentada por Recuperação (RAG), dividido em dois componentes principais: uma **API** para receber requisições e um **Worker** para processá-las de forma assíncrona.
+This project is an open-source implementation of a sophisticated Retrieval Augmented Generation (RAG) chatbot, originally designed for navigating and analyzing complex legal and juridical documents. It provides a powerful, scalable, and asynchronous architecture for handling user queries.
 
-## Arquitetura
+## Project Context
 
-O sistema é projetado para lidar com requisições de chat de forma robusta e escalável, seguindo o fluxo abaixo:
+In the legal domain, professionals often need to extract specific information from thousands of pages of documents, such as case files, police inquiries, and arrest warrants. This chatbot was conceived to solve that problem by providing a conversational interface to a powerful RAG pipeline, allowing users to "ask questions" to a collection of documents and receive precise, source-cited answers.
 
-1.  **Recebimento da Requisição**: A **API**, construída com FastAPI, recebe uma requisição de chat através de um endpoint POST.
-2.  **Criação da Tarefa**: A API cria um registro inicial no Elasticsearch com o status "processando" e insere uma nova tarefa na tabela `fila_processamento_agentes` em um banco de dados SQL Server. A API retorna imediatamente um `task_id` e uma URL para consultar o status da tarefa.
-3.  **Processamento Assíncrono**: O **Worker** monitora continuamente a fila de tarefas no SQL Server. Ao encontrar uma nova tarefa, ele a inicia.
-4.  **Pipeline RAG**: Para cada tarefa, o Worker executa um pipeline de RAG completo:
-    *   **Recuperação de Documentos**: Busca documentos e páginas relevantes de fontes de dados (APIs OCR, Elasticsearch).
-    *   **Geração de Prompt Aprimorado**: Utiliza um modelo de linguagem para refinar e otimizar o prompt original do usuário.
-    *   **Busca Híbrida**: Realiza buscas de similaridade BM25 (baseada em palavras-chave) e vetorial para encontrar os trechos mais relevantes nos documentos.
-    *   **Reranking**: Combina e reclassifica os resultados das buscas para selecionar os melhores candidatos.
-    *   **Geração de Resposta**: Monta um prompt final com o contexto recuperado e o envia para um modelo de linguagem para gerar a resposta.
-5.  **Armazenamento e Atualização**: A resposta final é armazenada no Elasticsearch, e o status da tarefa é atualizado no SQL Server para "concluído". O usuário pode consultar o resultado final através da URL de status fornecida pela API.
+## Architecture Overview
 
-## Funcionalidades
+The system is built on a decoupled, asynchronous architecture to ensure responsiveness and scalability. It consists of two main services:
 
-*   **Processamento Assíncrono**: Permite que a API responda rapidamente enquanto o processamento pesado é feito em segundo plano.
-*   **Busca Híbrida e Reranking**: Combina o melhor das buscas por palavra-chave e semântica para maior precisão na recuperação de informações.
-*   **Escalabilidade**: A arquitetura com fila permite escalar o número de workers para lidar com uma carga maior de requisições.
-*   **Monitoramento de Tarefas**: Endpoints para verificar o status e o resultado de cada requisição.
-*   **Logging Detalhado**: Registra as fases do pipeline e métricas de desempenho no banco de dados.
+1.  **API (FastAPI)**: A lightweight web server that exposes endpoints for submitting queries and checking task statuses. When a new query is received, the API's only job is to create a task in the queue and immediately return a `task_id` to the client.
 
-## Tecnologias Utilizadas
+2.  **Worker (Python)**: A background process that continuously polls a task queue. When a new task is available, the worker picks it up and executes the entire RAG pipeline. The final result is stored in Elasticsearch, and the task status is updated.
 
-*   **Backend**: Python
-*   **API**: FastAPI, Uvicorn
-*   **Worker**: Python (loop de processamento)
-*   **Banco de Dados**: SQL Server (para a fila de tarefas e logs)
-*   **Busca e Armazenamento de Respostas**: Elasticsearch
-*   **Modelos de Linguagem**: Azure OpenAI
-*   **Containerização**: Docker
+This decoupled design allows the API to handle a high volume of requests without getting blocked by the computationally intensive RAG process.
 
-## Pré-requisitos
+### The RAG Pipeline
 
-*   Docker e Docker Compose
-*   Acesso a um servidor SQL Server
-*   Acesso a um cluster Elasticsearch
-*   Credenciais para as APIs do Azure OpenAI
+For each task, the worker executes the following steps:
+1.  **Document Retrieval**: Fetches the content of the specified documents using internal OCR APIs.
+2.  **Prompt Enhancement**: Uses a language model to refine and expand the user's query for better retrieval accuracy.
+3.  **Hybrid Search**: Performs a combination of BM25 (keyword-based) and dense vector (semantic) search across the document content in Elasticsearch to find the most relevant text chunks.
+4.  **Reranking**: The results from the hybrid search are merged and reranked using Reciprocal Rank Fusion (RRF) to produce the most relevant context.
+5.  **Response Generation**: The top-ranked text chunks are combined with the enhanced prompt and fed to a final language model to generate a conversational, source-cited answer.
 
-## Instalação e Execução
+## Technology Stack
 
-### 1. Configuração do Ambiente
+-   **Backend**: Python
+-   **API Server**: FastAPI with Uvicorn
+-   **Task Queue**: Microsoft SQL Server
+-   **Search & Storage**: Elasticsearch for document indexing, vector search, and response storage.
+-   **Language Models**: Azure OpenAI for embeddings and chat completions.
+-   **Containerization**: Docker and Docker Compose for a unified development and deployment environment.
+-   **Testing**: Pytest for unit and integration testing.
 
-1.  **Clone o repositório**:
+## Getting Started
+
+### Prerequisites
+
+-   Docker and Docker Compose
+-   Access to a Microsoft SQL Server instance.
+-   Access to an Elasticsearch cluster.
+-   An Azure OpenAI account with API credentials.
+
+### Installation & Setup
+
+1.  **Clone the repository:**
     ```sh
-    git clone https://github.com/seu-usuario/rag_gampes_chatbot.git
-    cd rag_gampes_chatbot
+    git clone https://github.com/your-username/legal-rag-chatbot.git
+    cd legal-rag-chatbot
     ```
 
-2.  **Crie os arquivos de ambiente**:
-    *   Na raiz do projeto, crie um arquivo `.env` a partir do exemplo `worker/.env_exemple`.
-    *   Preencha as variáveis de ambiente com as credenciais e endpoints corretos para o SQL Server, Elasticsearch e Azure OpenAI.
-
-### 2. Executando com Docker
-
-O projeto é configurado para ser executado com Docker.
-
-1.  **Construa as imagens da API e do Worker**:
+2.  **Configure Environment Variables:**
+    Create a `.env` file from the provided example:
     ```sh
-    docker build -t rag-gampes-api -f API/dockerfile .
-    docker build -t rag-gampes-worker -f worker/Dockerfile .
+    cp .env.example .env
     ```
+    Edit the `.env` file and fill in the credentials for your SQL Server, Elasticsearch, and Azure OpenAI services.
 
-2.  **Inicie os containers**:
-    Você pode usar `docker run` para iniciar cada serviço individualmente ou criar um arquivo `docker-compose.yml` para orquestrar os dois.
+3.  **Run the Application:**
+    The entire application stack (API and Worker) is orchestrated with Docker Compose. To start everything, simply run:
+    ```sh
+    docker-compose up --build
+    ```
+    This will build the Docker images for the API and worker and start both services. The API will be available at `http://localhost:8000`.
 
-    *   **Para a API**:
-        ```sh
-        docker run -d --name rag_api_container --env-file .env -p 8000:8000 rag-gampes-api
-        ```
-    *   **Para o Worker**:
-        ```sh
-        docker run -d --name rag_worker_container --env-file .env rag-gampes-worker
-        ```
+## How to Use the API
 
-## Como Usar a API
+### 1. Submit a Chat Request
 
-### 1. Enviar uma Requisição de Chat
+Send a `POST` request to the `/rag` endpoint with the document IDs and your query.
 
-Envie uma requisição `POST` para o endpoint `/rag` com o payload contendo os detalhes da sua pergunta.
-
-*   **URL**: `http://localhost:8000/rag`
-*   **Método**: `POST`
-*   **Body** (exemplo):
+-   **URL**: `http://localhost:8000/rag`
+-   **Method**: `POST`
+-   **Body**:
     ```json
     {
       "id_documentos_mni": [123, 456],
       "id_documentos_gampes": [789],
-      "texto_prompt": "Qual o procedimento para solicitar férias?",
-      "user": "nome.usuario"
+      "prompt_text": "What is the procedure for requesting vacation?",
+      "idfuncao": "func1",
+      "idorgao": "org1",
+      "user": "user.name"
     }
     ```
 
-A API responderá imediatamente com um `task_id`:
+The API will respond immediately with a `task_id`:
 
 ```json
 {
   "task_id": "a1b2c3d4-e5f6-7890-1234-567890abcdef",
   "url": "http://<elasticsearch_host>/<index_name>/_doc/a1b2c3d4-e5f6-7890-1234-567890abcdef",
-  "message": "Requisição recebida e processamento iniciado em segundo plano."
+  "message": "Request received and processing started in the background."
 }
 ```
 
-### 2. Consultar o Status da Tarefa
+### 2. Check the Task Status
 
-Use o `task_id` recebido para verificar o andamento e o resultado da sua requisição.
+Use the `task_id` to poll the status endpoint for your result.
 
-*   **URL**: `http://localhost:8000/rag/status/{task_id}`
-*   **Método**: `GET`
+-   **URL**: `http://localhost:8000/rag/status/{task_id}`
+-   **Method**: `GET`
 
-A resposta conterá o status (`202` para processando, `200` para concluído) e, quando finalizado, o resultado completo.
+While the task is processing, the status will be `202`. Once complete, the status will be `200` and the response will contain the final answer from the chatbot.
 
-## Estrutura do Projeto
+## Running Tests
+
+A comprehensive suite of unit tests is included. To run the tests, execute the following command from the project root:
+
+```sh
+pytest
+```
+
+## Project Structure
 
 ```
-/
-├── API/                # Contém a aplicação FastAPI para receber requisições.
-│   ├── app.py          # Lógica principal da API.
-│   ├── dockerfile      # Dockerfile para a API.
-│   └── requirements.txt
-│
-├── worker/             # Contém o worker para processamento assíncrono.
-│   ├── main.py         # Lógica principal do worker e do pipeline RAG.
-│   ├── Dockerfile      # Dockerfile para o worker.
-│   ├── src/            # Módulos do pipeline RAG (Elastic, Model, Prompt, etc.).
-│   └── requirements.txt
-│
-├── .gitignore
-├── README.md           # Este arquivo.
-└── LICENSE
+.
+├── .env.example
+├── docker-compose.yml
+├── LICENSE
+├── README.md
+├── src
+│   ├── __init__.py
+│   ├── api
+│   │   ├── __init__.py
+│   │   ├── app.py
+│   │   ├── database.py
+│   │   ├── dockerfile
+│   │   ├── elasticsearch_client.py
+│   │   └── requirements.txt
+│   └── worker
+│       ├── __init__.py
+│       ├── Dockerfile
+│       ├── database.py
+│       ├── main.py
+│       ├── pipeline.py
+│       └── requirements.txt
+└── tests
+    ├── __init__.py
+    ├── test_api.py
+    ├── test_api_endpoints.py
+    └── test_worker.py
 ```

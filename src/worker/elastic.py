@@ -1,7 +1,7 @@
 from elasticsearch import Elasticsearch
 import os
 from dotenv import load_dotenv
-from src.embed import get_embeddings
+from src.worker.embed import get_embeddings
 import logging
 from collections import defaultdict
 
@@ -15,11 +15,7 @@ logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(
 endpoint = os.getenv('AZURE_OPENAI_ENDPOINT')
 azure_key = os.getenv('AZURE_OPENAI_KEY')
 
-# Elasticsearch connection
-elasticsearch_host = os.getenv('ELASTICSEARCH_HOST')
-es = Elasticsearch(elasticsearch_host)
-
-def buscar_ids(ids_documento_gampes, ids_documento_mni):
+def buscar_ids(ids_documento_gampes, ids_documento_mni, es):
     """
     Search for document IDs in Elasticsearch based on GAMPES and MNI document IDs.
 
@@ -79,6 +75,7 @@ def buscar_paginas_por_ids(ids, es):
 
     Args:
         ids (list): List of textual IDs to search for.
+        es (Elasticsearch): The Elasticsearch client.
 
     Returns:
         list: List of found page IDs.
@@ -115,10 +112,15 @@ def buscar_vetores_por_ids(ids_paginas, es: Elasticsearch, key, endpoint, index_
 
     Args:
         ids_paginas (list): List of page IDs to search for.
+        es (Elasticsearch): The Elasticsearch client.
+        key (str): The Azure OpenAI key.
+        endpoint (str): The Azure OpenAI endpoint.
+        index_vector (str): The name of the vector index.
 
     Returns:
         list: List of found or newly created document IDs.
     """
+
     logging.info("Searching for vectors by page IDs.")
     ids_documentos = []
 
@@ -156,15 +158,12 @@ def buscar_vetores_por_ids(ids_paginas, es: Elasticsearch, key, endpoint, index_
     return ids_documentos
 
 
-import logging # Make sure logging is imported
-
-
 def vector_similarity_search(es, prompt_embedding, id_list, k=5, similarity_threshold=0.7):
     """
     Perform a vector similarity search in Elasticsearch.
 
     Args:
-        es (Elasticsearch): The Elasticsearch client instance. # Added es type hint
+        es (Elasticsearch): The Elasticsearch client instance.
         prompt_embedding (list): The embedding vector of the prompt.
         id_list (list): List of page IDs to search within.
         k (int): Number of top results to return.
@@ -175,43 +174,28 @@ def vector_similarity_search(es, prompt_embedding, id_list, k=5, similarity_thre
     """
     logging.info("Performing vector similarity search.")
 
-    # --- Verification Step ---
-    expected_dims = 1536 # Define expected dimension based on your mapping
+    # Verification Step
+    expected_dims = 1536
     if not isinstance(prompt_embedding, list) or len(prompt_embedding) != expected_dims:
         logging.error(f"Prompt embedding dimension mismatch or invalid type. "
                       f"Expected list of {expected_dims} floats, got {type(prompt_embedding)} "
                       f"with length {len(prompt_embedding) if isinstance(prompt_embedding, list) else 'N/A'}.")
-        return [] # Return empty list or raise an error
-    # --- End Verification ---
+        return []
 
     try:
-        # Consider using min_score for efficiency if your ES version supports it well with script_score
-        # min_score_adjusted = similarity_threshold + 1.0
-
         query = {
             "size": k,
-            # "min_score": min_score_adjusted, # Optional: Filter by score directly in ES
             "query": {
                 "script_score": {
                     "query": {
-                        # Use bool/filter context for non-scoring queries like terms
                         "bool": {
                             "filter": [
                                 {"terms": {"id_pagina": id_list}},
-                                # Optional but good practice: ensure embedding field exists
-                                # {"exists": {"field": "embedding"}}
                             ]
                         }
                     },
                     "script": {
-                        # Ensure the embedding field exists and is valid before calculating similarity
-                        # This adds robustness but might slightly impact performance. Test if needed.
-                        "source": """
-                            if (doc['embedding'] == null || doc['embedding'].size() == 0) {
-                                return 0; // Or some other default score for docs missing embedding
-                            }
-                            return cosineSimilarity(params.query_vector, 'embedding') + 1.0;
-                        """,
+                        "source": "cosineSimilarity(params.query_vector, 'embedding') + 1.0",
                         "params": {"query_vector": prompt_embedding}
                     }
                 }
@@ -222,12 +206,9 @@ def vector_similarity_search(es, prompt_embedding, id_list, k=5, similarity_thre
 
         results = []
         for hit in response["hits"]["hits"]:
-            # Check if _score exists and is valid before processing
             if hit.get("_score") is not None:
                 score = hit["_score"] - 1.0
-                # Filter results based on the original cosine similarity score
                 if score >= similarity_threshold:
-                   # Check if _source and id_pagina exist
                    if hit.get("_source") and hit["_source"].get("id_pagina"):
                        results.append((hit["_source"]["id_pagina"], score))
                    else:
@@ -235,17 +216,14 @@ def vector_similarity_search(es, prompt_embedding, id_list, k=5, similarity_thre
             else:
                 logging.warning(f"Hit missing _score: {hit.get('_id')}")
 
-
-        # Sort results descending by score (Elasticsearch usually does, but good to ensure)
         results.sort(key=lambda x: x[1], reverse=True)
 
         logging.info(f"Vector similarity search completed. Found {len(results)} results above threshold.")
-        return results # Return filtered results directly
+        return results
 
     except Exception as e:
-        # Log the specific query body that caused the error for easier debugging
         logging.error(f"Error performing vector similarity search: {e}", exc_info=True)
-        logging.error(f"Query Body: {query}") # Log the query
+        logging.error(f"Query Body: {query}")
         return []
 
 
@@ -338,44 +316,34 @@ def merge_and_rerank_rrf(vector_results, bm25_results, k=60):
 
     Args:
         vector_results (list): List of tuples (doc_id, score) from vector search.
-                               Can be empty if all scores were below threshold.
         bm25_results (list): List of tuples (doc_id, score) from BM25 search.
         k (int): Parameter for RRF, controlling the influence of rank.
-                 Lower k gives more weight to top ranks. Defaults to 60.
 
     Returns:
         list: List of tuples (doc_id, rrf_score) sorted by RRF score descending.
-              Returns an empty list if both input lists are empty.
     """
     logging.info(f"Merging and reranking results using RRF (k={k}).")
     
-    # Handle cases where one or both lists might be empty
     if not vector_results and not bm25_results:
         logging.warning("Both vector_results and bm25_results are empty. Returning empty list.")
         return []
         
     rrf_scores = defaultdict(float)
 
-    # Process vector results (if any)
     if vector_results:
         logging.info(f"Processing {len(vector_results)} vector results.")
         for rank, (doc_id, _) in enumerate(vector_results):
-            # Rank starts at 0, RRF uses 1-based rank, hence rank + 1
             rrf_scores[doc_id] += 1.0 / (k + rank + 1)
     else:
          logging.info("vector_results list is empty.")
 
-
-    # Process BM25 results (if any)
     if bm25_results:
         logging.info(f"Processing {len(bm25_results)} BM25 results.")
         for rank, (doc_id, _) in enumerate(bm25_results):
-            # Rank starts at 0, RRF uses 1-based rank, hence rank + 1
             rrf_scores[doc_id] += 1.0 / (k + rank + 1)
     else:
-        logging.info("bm25_results list is empty.") # Should generally not happen unless query is bad
+        logging.info("bm25_results list is empty.")
 
-    # Convert the defaultdict to a list of tuples and sort
     merged = list(rrf_scores.items())
     merged.sort(key=lambda x: x[1], reverse=True)
 
@@ -388,10 +356,11 @@ def get_document_fields(es, _id):
     Retrieve document fields from Elasticsearch based on document ID.
 
     Args:
+        es (Elasticsearch): The Elasticsearch client.
         _id (str): The document ID.
 
     Returns:
-        dict: Dictionary containing document fields (id_textual, pagina, texto) or None if not found.
+        dict: Dictionary containing document fields or None if not found.
     """
     logging.info(f"Retrieving document fields for ID: {_id}")
     try:
@@ -399,14 +368,10 @@ def get_document_fields(es, _id):
         response = es.get(index=index_name, id=_id)
 
         if response['found']:
-            id_textual = response['_source']['id_textual']
-            pagina = response['_source']['pagina']
-            texto = response['_source']['texto']
-
             return {
-                'id_textual': id_textual,
-                'pagina': pagina,
-                'texto': texto
+                'id_textual': response['_source']['id_textual'],
+                'pagina': response['_source']['pagina'],
+                'texto': response['_source']['texto']
             }
         else:
             return None
@@ -419,6 +384,7 @@ def process_merged_results(es, merged_results):
     Process merged results to retrieve document fields.
 
     Args:
+        es (Elasticsearch): The Elasticsearch client.
         merged_results (list): List of tuples containing document IDs and their combined scores.
 
     Returns:
@@ -431,16 +397,11 @@ def process_merged_results(es, merged_results):
         document_fields = get_document_fields(es, doc_id)
         
         if document_fields:
-            id_pagina = doc_id
-            id_textual = document_fields['id_textual']
-            pagina = document_fields['pagina']
-            texto = document_fields['texto']
-            
             processed_results.append({
-                'id_pagina': id_pagina,
-                'id_textual': id_textual,
-                'pagina': pagina,
-                'texto': texto,
+                'id_pagina': doc_id,
+                'id_textual': document_fields['id_textual'],
+                'pagina': document_fields['pagina'],
+                'texto': document_fields['texto'],
                 'score': score
             })
     
@@ -452,6 +413,7 @@ def enhance_results(es, final_results, es_index="gampes_textual"):
     Enhance results by fetching additional data from Elasticsearch.
 
     Args:
+        es (Elasticsearch): The Elasticsearch client.
         final_results (list): List of dictionaries containing document fields and scores.
         es_index (str): Elasticsearch index to fetch additional data from.
 
@@ -484,7 +446,7 @@ def enhance_results(es, final_results, es_index="gampes_textual"):
 
 
 def update_document(
-    id,                # Sempre precisa de um ID para update
+    id,
     es,
     index="gampes_agent_assessorvirtual",	
     id_requisicao=None,
@@ -496,21 +458,39 @@ def update_document(
     usuario=None,
     tipo_requisicao=None
 ):
-    # Prepara o dicionário apenas com campos não-nulos
-    fields = [
-        ('id_requisicao', id_requisicao),
-        ('texto_resposta', texto_resposta),
-        ('texto_aux', texto_aux),
-        ('status', status),
-        ('mensagem_erro', mensagem_erro),
-        ('data_criacao', data_criacao),
-        ('usuario', usuario),
-        ('tipo_requisicao', tipo_requisicao)
-    ]
-    body = {"doc": {key: value for key, value in fields if value is not None}}
+    """
+    Update a document in Elasticsearch with non-null fields.
+
+    Args:
+        id (str): The document ID to update.
+        es (Elasticsearch): The Elasticsearch client.
+        index (str): The Elasticsearch index.
+        id_requisicao (str, optional): The request ID.
+        texto_resposta (str, optional): The response text.
+        texto_aux (str, optional): Auxiliary text.
+        status (int, optional): The status code.
+        mensagem_erro (str, optional): An error message.
+        data_criacao (str, optional): The creation date.
+        usuario (str, optional): The user.
+        tipo_requisicao (str, optional): The request type.
+
+    Returns:
+        dict: The response from Elasticsearch.
+    """
+    fields = {
+        'id_requisicao': id_requisicao,
+        'texto_resposta': texto_resposta,
+        'texto_aux': texto_aux,
+        'status': status,
+        'mensagem_erro': mensagem_erro,
+        'data_criacao': data_criacao,
+        'usuario': usuario,
+        'tipo_requisicao': tipo_requisicao
+    }
+    body = {"doc": {key: value for key, value in fields.items() if value is not None}}
 
     if not body["doc"]:
-        print("Nenhum campo para atualizar.")
+        print("No fields to update.")
         return
 
     response = es.update(index=index, id=id, body=body)
