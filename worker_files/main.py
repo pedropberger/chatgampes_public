@@ -28,8 +28,7 @@ endpoint_model = os.getenv("ENDPOINT_URL")
 deployment = os.getenv("DEPLOYMENT_NAME")
 subscription_key = os.getenv("AZURE_OPENAI_API_KEY")
 
-# Elasticsearch connection
-# Configurações do Elasticsearch
+# Elasticsearch connection settings
 elasticsearch_host = os.getenv('ELASTICSEARCH_HOST')
 elasticsearch_user = os.getenv('ELASTICSEARCH_USER')
 elasticsearch_pwd = os.getenv('ELASTICSEARCH_PASSWORD')
@@ -38,7 +37,7 @@ elasticsearch_hosts = os.getenv('ELASTICSEARCH_HOSTS')
 # Split the hosts string into a list
 elasticsearch_hosts_list = elasticsearch_hosts.split(',')
 
-# Conecta ao Elasticsearch
+# Connect to Elasticsearch
 es = Elasticsearch(
     elasticsearch_hosts_list,
     basic_auth=(elasticsearch_user, elasticsearch_pwd),
@@ -50,16 +49,15 @@ index_responses = os.getenv('ELASTICSEARCH_INDEX_RESPONSES')
 # Database connection details
 connection_string = os.getenv("SQL_SERVER_CNXN_STR_IA")
 
-# URLs das APIs para OCR
+# URLs for OCR APIs
 url_api_ocr_gampes = os.getenv("URL_API_OCR_GAMPES")
 url_api_ocr_mni = os.getenv("URL_API_OCR_MNI")
 
 #### Variables
 
 # Prompt
-role_upgrade_prompt = "Você é um especialista em análise de documentos jurídicos extensos como inquéritos policiais, autos de prisão, etc. Sua tarefa é aprimorar consultas para facilitar a recuperação de informações desses documentos. Dada a seguinte consulta do usuário: Tarefas: Refine e Expanda: Reescreva a consulta para torná-la mais detalhada e abrangente, incluindo possíveis sinônimos e termos jurídicos relacionados. Por exemplo, se a consulta for - Quem são as vítimas? -, considere incluir variações como - identificação das vítimas -, - pessoas lesadas -, ou - partes prejudicadas -. Contextualize: Considere que os documentos podem conter informações distribuídas em diferentes seções e com terminologias variadas. Justifique: Após a reformulação, forneça uma breve explicação das mudanças realizadas para melhorar a recuperação de informações. Retorno: Forneça a consulta refinada apenas e mais nada."
-role_answer = "Você é um assistente jurídico especializado em auxiliar promotores de justiça na análise de processos. Sua função é fornecer respostas somente com base nos documentos fornecidos. Se a informação não estiver nos documentos, responda claramente que não há referência disponível. Não tente adivinhar ou inferir respostas além do conteúdo recuperado. Mantenha um tom formal e objetivo, adequado ao ambiente jurídico. Sempre que fornecer uma resposta baseada nos documentos, inclua as fontes utilizadas como notas de rodapé, indicando claramente a ID do documento e a página correspondente. Se a pergunta for irrelevante ao contexto processual, informe educadamente que sua função é auxiliar exclusivamente na análise dos documentos."
-#prompt = "Explain the concept of machine learning in simple terms."
+role_upgrade_prompt = "You are an expert in analyzing extensive legal documents such as police inquiries, arrest warrants, etc. Your task is to enhance queries to facilitate information retrieval from these documents. Given the following user query: Tasks: Refine and Expand: Rewrite the query to make it more detailed and comprehensive, including possible synonyms and related legal terms. For example, if the query is - Who are the victims? -, consider including variations like - identification of victims -, - injured parties -, or - aggrieved parties -. Contextualize: Consider that the documents may contain information distributed in different sections and with varied terminology. Justify: After reformulation, provide a brief explanation of the changes made to improve information retrieval. Return: Provide only the refined query and nothing else."
+role_answer = "You are a specialized legal assistant helping prosecutors analyze cases. Your role is to provide answers based solely on the provided documents. If the information is not in the documents, state clearly that no reference is available. Do not guess or infer answers beyond the retrieved content. Maintain a formal and objective tone, appropriate for a legal environment. Whenever you provide an answer based on the documents, include the sources used as footnotes, clearly indicating the document ID and the corresponding page. If the question is irrelevant to the procedural context, politely state that your function is exclusively to assist in the analysis of the documents."
 
 # Reranking
 merged_top_k = 5
@@ -69,93 +67,77 @@ vector_top_k = 10
 # Configure logging
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(message)s')
 
-#logging.info(elasticsearch_host, elasticsearch_user)
-
 def process_rag_task(
     task_id: str,
     payload: Dict[str, Any],
-    es: Elasticsearch, # Pass dependencies if they are not easily global or for testability
+    es: Elasticsearch,
     connection_string: str
 ):
     start_time = time.time()
     response = {}
     try:
-        # 1. Preparação
+        # 1. Preparation
         logging.info("Starting phase 1: Preparation")
-        print(task_id)
         prompt_data = json.loads(json.dumps(payload))
         ids_documento_mni = prompt_data['id_documentos_mni']
         ids_documento_gampes = prompt_data['id_documentos_gampes']
-        prompt_original = prompt_data['texto_prompt']
-
+        prompt_original = prompt_data['prompt_text']
         logging.info(f"Phase 1 completed in {time.time() - start_time} seconds")
 
-        # 2. Recuperação de documentos
+        # 2. Document retrieval
         logging.info("Starting phase 2: Document retrieval")
-        #id_textual_list = buscar_ids(ids_documento_gampes, ids_documento_mni)
         id_textual_list = consultar_apis(ids_documento_gampes, ids_documento_mni, url_api_ocr_gampes, url_api_ocr_mni)
         id_paginas_list = buscar_paginas_por_ids(id_textual_list, es)
         id_vector_list = buscar_vetores_por_ids(id_paginas_list, es, azure_key, endpoint_embed)
-
         logging.info(f"Phase 2.0 completed in {time.time() - start_time} seconds")
 
-        # 2.1. Geração de prompt aprimorado
+        # 2.1. Enhanced prompt generation
         logging.info("Starting phase 2.1: Enhanced prompt generation")
         prompt_enhanced_response = generate_chat_completion(endpoint_api, deployment, subscription_key, role_upgrade_prompt, prompt_original)
         prompt_enhanced = prompt_enhanced_response["choices"][0]["message"]["content"]
         prompt_embedding = get_embeddings(prompt_enhanced, azure_key, endpoint_embed)
-
         logging.info(f"Phase 2.1 completed in {time.time() - start_time} seconds")
 
-        # 3. Busca híbrida
+        # 3. Hybrid search
         logging.info("Starting phase 3: Hybrid search")
         bm25_results = bm25_similarity_search(es, prompt_enhanced, id_paginas_list, k=bm25_top_k)
         vector_results = vector_similarity_search(es, prompt_embedding, id_list=id_paginas_list, k=vector_top_k)
-
         logging.info(f"Phase 3 completed in {time.time() - start_time} seconds")
 
         # 4. Reranking
         logging.info("Starting phase 4: Reranking")
-        #merged_results = merge_and_rerank(vector_results, bm25_results, vector_weight=0.6, bm25_weight=0.4)
         merged_results = merge_and_rerank_rrf(vector_results, bm25_results, k=30)
-
         logging.info(f"Phase 4 completed in {time.time() - start_time} seconds")
 
-        # 5. Contexto e compressão
+        # 5. Context and compression
         logging.info("Starting phase 5: Context and compression")
         processed_results = process_merged_results(es, merged_results)
         top_k_merged_results = processed_results[:merged_top_k]
         enhanced_results = enhance_results(es, top_k_merged_results)
         prompt_final = create_full_prompt(prompt_enhanced, enhanced_results)
         time.sleep(1) # Pause for 1 second to avoid rate limiting
-
         logging.info(f"Phase 5 completed in {time.time() - start_time} seconds")
 
-        # 6. Geração de resposta
+        # 6. Response generation
         logging.info("Starting phase 6: Response generation")
         llm_response = generate_chat_completion(endpoint_api, deployment, subscription_key, role_answer, prompt_final)
         llm_response_html = markdown.markdown(llm_response["choices"][0]["message"]["content"], extensions=['extra', 'codehilite', 'tables'])
-
         logging.info(f"Phase 6 completed in {time.time() - start_time} seconds")
 
-        # 7. Montagem da resposta final
+        # 7. Final response assembly
         logging.info("Starting phase 7: Final response assembly")
         response = build_structured_response(
             llm_response_html,
             enhanced_results,
             llm_response["id"]
         )
-
-        reponse_es = update_document(id = task_id, es=es, id_requisicao=llm_response["id"], texto_resposta=llm_response_html, texto_aux=str(enhanced_results), status=200, data_criacao=datetime.now(timezone.utc).isoformat(), usuario=prompt_data["user"], tipo_requisicao="RAG")
-
+        reponse_es = update_document(id=task_id, es=es, id_requisicao=llm_response["id"], texto_resposta=llm_response_html, texto_aux=str(enhanced_results), status=200, data_criacao=datetime.now(timezone.utc).isoformat(), usuario=prompt_data["user"], tipo_requisicao="RAG")
         logging.info(f"Phase 7 completed in {time.time() - start_time} seconds")
 
-        # 8. Logging e métricas
-        tempo_processamento = time.time() - start_time
-        logging.info(f"Total processing time: {tempo_processamento} seconds")
-
-        # Save logs to database only if no errors occurred
-        save_logs_to_database(connection_string, llm_response, prompt_original, prompt_final, prompt_data, tempo_processamento)
+        # 8. Logging and metrics
+        processing_time = time.time() - start_time
+        logging.info(f"Total processing time: {processing_time} seconds")
+        save_logs_to_database(connection_string, llm_response, prompt_original, prompt_final, prompt_data, processing_time)
 
     except json.JSONDecodeError as e:
         logging.error(f"JSON decoding error: {e}")
@@ -166,69 +148,66 @@ def process_rag_task(
     except Exception as e:
         logging.error(f"An unexpected error occurred: {e}")
         raise HTTPException(status_code=500, detail="Internal server error")
-
     return response
-
 
 if __name__ == "__main__":
     while True:
         try:
-            # Obter o próximo item da fila (apenas status 102)
+            # Get the next item from the queue (only status 102)
             result = proximo_da_fila(connection_string)
             
-            if result:  # Se houver item para processar
+            if result: # If there is an item to process
                 id, id_elasticsearch, tentativas, payload = result
                 
-                # Verificar se já excedeu o número máximo de tentativas
+                # Check if the maximum number of attempts has been exceeded
                 if tentativas >= 3:
-                    print(f"Item {id} excedeu o número máximo de tentativas. Marcando como erro.")
+                    print(f"Item {id} has exceeded the maximum number of attempts. Marking as an error.")
                     update_fila(
                         id_value=id,
                         connection_string=connection_string,
                         status=429,
-                        erro_mensagem="Número máximo de tentativas excedido",
-                        tentativas=tentativas+1
+                        erro_mensagem="Maximum number of attempts exceeded",
+                        tentativas=tentativas + 1
                     )
                     continue
                 
-                print(f"Processando item {id} (Tentativa {tentativas+1}/3)")
-                print(payload)
+                print(f"Processing item {id} (Attempt {tentativas+1}/3)")
                 
                 try:
-                    # Executar o pipeline principal
+                    # Execute the main pipeline
                     payload_dict = json.loads(payload) if isinstance(payload, str) else payload
                     process_rag_task(task_id=id_elasticsearch, payload=payload_dict, es=es, connection_string=connection_string)
 
-                    # Se sucesso, atualizar status
+                    # If successful, update status
                     update_fila(
                         id_value=id,
                         connection_string=connection_string,
                         status=200,
                         data_fim_processamento=datetime.now(),
-                        tentativas=tentativas+1
+                        tentativas=tentativas + 1
                     )
-                    print(f"Item {id} processado com sucesso.")
+                    print(f"Item {id} processed successfully.")
                 
                 except Exception as e:
-                    print(f"Erro ao processar item {id}: {str(e)}")
+                    print(f"Error processing item {id}: {str(e)}")
                     
-                    # Atualizar status de erro e incrementar tentativas
+                    # Update error status and increment attempts
                     new_status = 400 if "Payload" in str(e) else 500
                     update_fila(
                         id_value=id,
                         connection_string=connection_string,
                         status=new_status,
                         erro_mensagem=str(e),
-                        tentativas=tentativas+1
+                        tentativas=tentativas + 1
                     )
             
-            # Pausa de 5 segundos entre as rodadas
-            print("Aguardando 5 segundos para próxima verificação...")
+            # 5-second pause between rounds
+            print("Waiting 5 seconds for the next check...")
             time.sleep(5)
             
         except KeyboardInterrupt:
-            print("Processamento interrompido pelo usuário.")
+            print("Processing interrupted by the user.")
             break
         except Exception as e:
-            print(f"Erro inesperado: {str(e)}")
-            time.sleep(5)  # Pausa mesmo em caso de erro para evitar loops rápidos
+            print(f"Unexpected error: {str(e)}")
+            time.sleep(5)  # Pause even in case of error to avoid fast loops

@@ -1,5 +1,5 @@
-import os  
-from openai import AzureOpenAI  
+import os
+from openai import AzureOpenAI
 from dotenv import load_dotenv
 import logging
 
@@ -35,11 +35,11 @@ def generate_chat_completion(endpoint, deployment, subscription_key, role, promp
         chat_prompt = [
             {
                 "role": "system",
-                "content": role  # Change this to a string
+                "content": role
             },
             {
                 "role": "user",
-                "content": prompt  # Change this to a string
+                "content": prompt
             }
         ]
 
@@ -48,18 +48,17 @@ def generate_chat_completion(endpoint, deployment, subscription_key, role, promp
         completion = client.chat.completions.create(
             model=deployment,
             messages=chat_prompt,
-            max_tokens=4096,  # Aumente para o máximo que o modelo suporta (ajuste conforme necessário)
-            temperature=0.2,  # Reduza para respostas mais determinísticas e coerentes
-            top_p=1.0,        # Permita que o modelo explore todas as possibilidades
-            frequency_penalty=0,  # Sem penalização de frequência
-            presence_penalty=0,   # Sem penalização de presença
-            stop=None,         # Sem paradas forçadas
-            stream=False       # Desative o streaming para obter a resposta completa de uma vez
+            max_tokens=4096,
+            temperature=0.2,
+            top_p=1.0,
+            frequency_penalty=0,
+            presence_penalty=0,
+            stop=None,
+            stream=False
         )
 
         logging.info("Chat completion generated successfully.")
-        # Return the completion result as JSON
-        print(completion.to_dict())
+        # Return the completion result as a dictionary
         return completion.to_dict()
 
     except Exception as e:

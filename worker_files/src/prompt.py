@@ -44,13 +44,13 @@ def build_structured_response(content, fonte, id_prompt):
     }
 
     # Iterate over the sources and add them to the response
-    for index, source in enumerate(fonte, start=1):
-        source_key = f"fonte_{index}"
+    for index, src in enumerate(fonte, start=1):
+        source_key = f"source_{index}"
         response["sources"][source_key] = {
-            "pagina": source["pagina"],
-            "score": source["score"],
-            "id_documento_gampes": source["id_documento_gampes"],
-            "id_documento_mni": source["id_documento_mni"]
+            "page": src["pagina"],
+            "score": src["score"],
+            "id_documento_gampes": src["id_documento_gampes"],
+            "id_documento_mni": src["id_documento_mni"]
         }
 
     logging.info("Structured response built successfully.")

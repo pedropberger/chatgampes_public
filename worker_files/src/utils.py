@@ -14,7 +14,7 @@ logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(
 # Database connection details
 connection_string = os.getenv("SQL_SERVER_CNXN_STR_IA")
 
-# URLs das APIs para OCR
+# URLs for OCR APIs
 url_api_ocr_gampes = os.getenv("URL_API_OCR_GAMPES")
 url_api_ocr_mni = os.getenv("URL_API_OCR_MNI")
 
@@ -49,19 +49,19 @@ def save_logs_to_database(connection_string, llm_response, prompt_original, prom
 
         # Extract values from the LLM response and other variables
         values = (
-            llm_response["id"],  # Unique ID from the LLM response
-            datetime.now(),  # Current timestamp
-            prompt_original,  # Original prompt text
-            prompt_final,  # Final prompt text
-            llm_response["choices"][0]["message"]["content"],  # LLM response
-            llm_response["usage"]["prompt_tokens"],  # Prompt tokens
-            llm_response["usage"]["completion_tokens"],  # Completion tokens
-            llm_response["usage"]["total_tokens"],  # Total tokens
-            prompt_data["user"],  # User who made the request
-            prompt_data["idfuncao"],  # Function ID
-            prompt_data["idorgao"],  # Organization ID
-            llm_response["model"],  # Model used
-            tempo_processamento  # Processing time in seconds
+            llm_response["id"],
+            datetime.now(),
+            prompt_original,
+            prompt_final,
+            llm_response["choices"][0]["message"]["content"],
+            llm_response["usage"]["prompt_tokens"],
+            llm_response["usage"]["completion_tokens"],
+            llm_response["usage"]["total_tokens"],
+            prompt_data["user"],
+            prompt_data["idfuncao"],
+            prompt_data["idorgao"],
+            llm_response["model"],
+            tempo_processamento
         )
 
         # Execute the query
@@ -80,7 +80,7 @@ def save_logs_to_database(connection_string, llm_response, prompt_original, prom
 
 def consultar_apis(ids_documento_gampes, ids_documento_mni, url_api_ocr_gampes, url_api_ocr_mni):
     """
-    Consult APIs and return document IDs.
+    Query APIs and return document IDs.
 
     Args:
         ids_documento_gampes (list): List of document IDs for GAMPES.
@@ -117,6 +117,15 @@ def consultar_apis(ids_documento_gampes, ids_documento_mni, url_api_ocr_gampes, 
 
 
 def proximo_da_fila(connection_string):
+    """
+    Get the next item from the processing queue.
+
+    Args:
+        connection_string (str): The database connection string.
+
+    Returns:
+        pyodbc.Row: The next item from the queue or None if the queue is empty.
+    """
     cnxn = pyodbc.connect(connection_string)
     cursor = cnxn.cursor()
     query_select = (
@@ -143,11 +152,24 @@ def proximo_da_fila(connection_string):
 
 
 def update_fila(id_value, connection_string, status, data_fim_processamento=None, erro_mensagem=None, tentativas=None):
+    """
+    Update an item in the processing queue.
+
+    Args:
+        id_value (int): The ID of the item to update.
+        connection_string (str): The database connection string.
+        status (int): The new status.
+        data_fim_processamento (datetime, optional): The processing end date.
+        erro_mensagem (str, optional): An error message.
+        tentativas (int, optional): The number of attempts.
+
+    Returns:
+        bool or str: True if successful, otherwise an error message.
+    """
     import pyodbc
     try:
         cnxn = pyodbc.connect(connection_string)
         cursor = cnxn.cursor()
-        # Build the update query dynamically based on which optional parameters are provided
         update_fields = ["status = ?"]
         params = [status]
         if data_fim_processamento is not None:

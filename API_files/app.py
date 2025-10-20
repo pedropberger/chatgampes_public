@@ -13,13 +13,10 @@ import json
 import sys
 import time
 
-
-
 # Load environment variables
 load_dotenv()
 
-# Elasticsearch connection
-# Configurações do Elasticsearch
+# Elasticsearch connection settings
 elasticsearch_host = os.getenv('ELASTICSEARCH_HOST')
 elasticsearch_user = os.getenv('ELASTICSEARCH_USER')
 elasticsearch_pwd = os.getenv('ELASTICSEARCH_PASSWORD')
@@ -28,7 +25,7 @@ elasticsearch_hosts = os.getenv('ELASTICSEARCH_HOSTS')
 # Split the hosts string into a list
 elasticsearch_hosts_list = elasticsearch_hosts.split(',')
 
-# Conecta ao Elasticsearch
+# Connect to Elasticsearch
 es = Elasticsearch(
     elasticsearch_hosts_list,
     basic_auth=(elasticsearch_user, elasticsearch_pwd),
@@ -40,23 +37,21 @@ index_responses = os.getenv('ELASTICSEARCH_INDEX_RESPONSES')
 # Database connection details
 connection_string = os.getenv("SQL_SERVER_CNXN_STR_IA")
 
-# URLs das APIs para OCR
+# URLs for OCR APIs
 url_api_ocr_gampes = os.getenv("URL_API_OCR_GAMPES")
 url_api_ocr_mni = os.getenv("URL_API_OCR_MNI")
 
 # Configure logging
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(message)s')
 
-#logging.info(elasticsearch_host, elasticsearch_user)
-
-# Função para criar uma nova conexão com o banco de dados
+# Function to create a new database connection
 def get_db_connection():
-    """Cria uma nova conexão com o banco de dados"""
+    """Creates a new database connection."""
     return pyodbc.connect(connection_string)
 
 # Modify the insert_into_fila_processamento function
 def insert_into_fila_processamento(id_elasticsearch: str, payload_json: dict, status: int, agente: int):
-    """Insere dados na tabela fila_processamento_agentes"""
+    """Inserts data into the fila_processamento_agentes table."""
     try:
         with get_db_connection() as conn:
             cursor = conn.cursor()
@@ -71,10 +66,10 @@ def insert_into_fila_processamento(id_elasticsearch: str, payload_json: dict, st
             payload_str = json.dumps(payload_json, ensure_ascii=False)
             cursor.execute(query, id_elasticsearch, payload_str, status, agente)
             conn.commit()
-            logging.info(f"Dados inseridos na tabela com sucesso. ID Elasticsearch: {id_elasticsearch}")
+            logging.info(f"Data inserted into the table successfully. Elasticsearch ID: {id_elasticsearch}")
             
     except Exception as e:
-        logging.error(f"Erro ao inserir dados na tabela: {e}")
+        logging.error(f"Error inserting data into the table: {e}")
         raise
 
 # Function to check database connection
@@ -132,8 +127,8 @@ async def rag_async_trigger(payload: Dict[str, Any], background_tasks: Backgroun
     # Initial document creation in Elasticsearch
     initial_doc_body = {
         "status": 202,
-        "texto_resposta": "processando requisição",
-        "texto_aux": payload.get('texto_prompt', ''), # Storing original payload for reference
+        "texto_resposta": "processing request",
+        "texto_aux": payload.get('prompt_text', ''), # Storing original payload for reference
         "data_criacao": datetime.now(timezone.utc).isoformat(),
     }
     try:
@@ -156,7 +151,7 @@ async def rag_async_trigger(payload: Dict[str, Any], background_tasks: Backgroun
     return {
         "task_id": task_id,
         "url": elasticsearch_url,
-        "message": "Requisição recebida e processamento iniciado em segundo plano."
+        "message": "Request received and processing started in the background."
     }
 
 @app.get("/rag/status/{task_id}")
@@ -167,13 +162,13 @@ async def get_rag_status(task_id: str):
         doc = es.get(index=index_responses, id=task_id)
         return doc["_source"]
     except NotFoundError:
-        raise HTTPException(status_code=404, detail=f"Task ID '{task_id}' não encontrado.")
+        raise HTTPException(status_code=404, detail=f"Task ID '{task_id}' not found.")
     except (ApiError, TransportError) as e:
         logging.error(f"Elasticsearch error fetching status for task {task_id}: {e}")
-        raise HTTPException(status_code=500, detail="Erro ao consultar o status da tarefa no Elasticsearch.")
+        raise HTTPException(status_code=500, detail="Error querying task status in Elasticsearch.")
     except Exception as e:
         logging.error(f"Unexpected error fetching status for task {task_id}: {e}")
-        raise HTTPException(status_code=500, detail="Erro inesperado ao consultar o status da tarefa.")
+        raise HTTPException(status_code=500, detail="Unexpected error querying task status.")
 
 
 class EvalData(BaseModel):
@@ -204,7 +199,6 @@ async def save_evaluation(data: EvalData):
             status_code=500,
             detail=f"Database error: {str(e)}"
         )
-
 
 # To run the API, use the following command:
 #uvicorn app:app --reload

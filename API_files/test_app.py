@@ -3,10 +3,8 @@ import time
 import json
 import sys
 
-# Base URL of the API (change this to your actual API URL)
-#BASE_URL = "http://ebino.mpes.gov.br:2001"  # Update if your API is hosted elsewhere
-BASE_URL = "http://localhost:8000"  # Change to your API URL if needed
-
+# Base URL of the API
+BASE_URL = "http://localhost:8000"
 
 def print_response(response):
     """Helper function to print response details"""
@@ -23,7 +21,7 @@ def test_rag_endpoint():
     print("Testing /rag endpoint...")
     
     payload = {
-        "texto_prompt": "escreva uma denuncia para o processo",
+        "prompt_text": "escreva uma denuncia para o processo",
         "id_documentos_mni": [23039571, 22948832, 22948833, 22948836, 22948837, 
                               22948839, 22948841, 22948843, 22948844, 25651396, 
                               22948840, 22948834, 22948835, 22948838, 22948842, 25651397],

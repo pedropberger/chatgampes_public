@@ -1,2 +1,2 @@
 # rag_gampes_api
-API para receber o request e criar uma task na fila de processamento do rag_gampes (assessor virtual)
+API to receive requests and create a task in the processing queue of rag_gampes (virtual assistant)
