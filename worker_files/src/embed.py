@@ -26,6 +26,8 @@ def get_embeddings(text, key, endpoint):
 
     Args:
         text (str): The text to generate embeddings for.
+        key (str): The Azure OpenAI API key.
+        endpoint (str): The Azure OpenAI endpoint.
 
     Returns:
         list: The generated embedding vector if successful, None otherwise.
@@ -86,7 +88,7 @@ def process_and_store_embedding(es_client: Elasticsearch, document_id: str) -> s
     )
     
     texto_content = doc['_source']['texto']
-    embedding_vector = get_embeddings(texto_content)
+    embedding_vector = get_embeddings(texto_content, azure_key, endpoint)
     
     if embedding_vector is None:
         raise ValueError("Failed to generate embedding")
@@ -144,7 +146,7 @@ def process_and_store_embeddings(es_client: Elasticsearch, document_ids: List[st
             )
             
             texto_content = doc['_source']['texto']
-            embedding_vector = get_embeddings(texto_content)
+            embedding_vector = get_embeddings(texto_content, azure_key, endpoint)
             
             if embedding_vector is None:
                 logging.error(f"Failed to generate embedding for document {document_id}")
